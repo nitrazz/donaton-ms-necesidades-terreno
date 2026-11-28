@@ -1,87 +1,140 @@
 package com.gestionDonaton.gestion_necesidades_terreno.controller;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.gestionDonaton.gestion_necesidades_terreno.dto.NecesidadRequestDTO;
 import com.gestionDonaton.gestion_necesidades_terreno.dto.NecesidadResponseDTO;
 import com.gestionDonaton.gestion_necesidades_terreno.service.NecesidadService;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import java.util.Arrays;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+
+import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.when;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@WebMvcTest(NecesidadController.class)
-class NecesidadControllerTest {
+@ExtendWith(MockitoExtension.class)
+public class NecesidadControllerTest {
 
-    @Autowired
     private MockMvc mockMvc;
 
-    // 1. Inicializa el ObjectMapper aquí directamente para que NUNCA sea null
-    private final ObjectMapper objectMapper = new ObjectMapper()
-            .registerModule(new com.fasterxml.jackson.datatype.jsr310.JavaTimeModule());
-
-    @MockitoBean
+    @Mock
     private NecesidadService necesidadService;
 
-    @Test
-    void reportarNecesidad_DeberiaRetornar201Created() throws Exception {
-        // Arrange
-        NecesidadRequestDTO requestDTO = NecesidadRequestDTO.builder()
-                .recursoNecesitado("Medicamentos")
-                .cantidad(100)
-                .ubicacionGeografica("Sector Sur")
+    private NecesidadResponseDTO responseDTO;
+
+    @BeforeEach
+    void setUp() {
+
+        mockMvc = MockMvcBuilders
+                .standaloneSetup(
+                        new NecesidadController(necesidadService)
+                )
                 .build();
 
-        NecesidadResponseDTO responseDTO = NecesidadResponseDTO.builder()
-                .id(1L)
-                .recursoNecesitado("Medicamentos")
-                .cantidad(100)
-                .ubicacionGeografica("Sector Sur")
-                .estado("PENDIENTE")
-                .build();
-
-        when(necesidadService.reportarNecesidad(any(NecesidadRequestDTO.class))).thenReturn(responseDTO);
-
-        // Act & Assert
-        mockMvc.perform(post("/api/v1/necesidades")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(requestDTO)))
-                .andExpect(status().isCreated())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$.id").value(1L))
-                .andExpect(jsonPath("$.recursoNecesitado").value("Medicamentos"))
-                .andExpect(jsonPath("$.cantidad").value(100))
-                .andExpect(jsonPath("$.estado").value("PENDIENTE"));
+        responseDTO = new NecesidadResponseDTO(
+                1L,
+                "Agua Potable",
+                100,
+                "Plaza Central",
+                "PENDIENTE",
+                LocalDateTime.now()
+        );
     }
 
     @Test
-    void listarNecesidades_DeberiaRetornarListaDeNecesidades() throws Exception {
-        // Arrange
-        NecesidadResponseDTO necesidad1 = NecesidadResponseDTO.builder()
-                .id(1L).recursoNecesitado("Agua").cantidad(50).build();
-        NecesidadResponseDTO necesidad2 = NecesidadResponseDTO.builder()
-                .id(2L).recursoNecesitado("Ropa").cantidad(200).build();
+    void testReportarNecesidad_Exito() throws Exception {
 
-        List<NecesidadResponseDTO> listaCompleta = Arrays.asList(necesidad1, necesidad2);
+        when(necesidadService.reportarNecesidad(
+                any(NecesidadRequestDTO.class)
+        )).thenReturn(responseDTO);
 
-        when(necesidadService.listarTodas()).thenReturn(listaCompleta);
+        mockMvc.perform(
+                        post("/api/v1/necesidades")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("""
+                                {
+                                    "recursoNecesitado": "Agua Potable",
+                                    "cantidad": 100,
+                                    "ubicacionGeografica": "Plaza Central"
+                                }
+                                """)
+                )
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.recursoNecesitado")
+                        .value("Agua Potable"))
+                .andExpect(jsonPath("$.cantidad").value(100))
+                .andExpect(jsonPath("$.estado")
+                        .value("PENDIENTE"));
 
-        // Act & Assert
+        verify(necesidadService, times(1))
+                .reportarNecesidad(any(NecesidadRequestDTO.class));
+    }
+
+    @Test
+    void testListarNecesidades_Exito() throws Exception {
+
+        NecesidadResponseDTO segundaNecesidad =
+                new NecesidadResponseDTO(
+                        2L,
+                        "Alimentos",
+                        50,
+                        "Sector Norte",
+                        "PENDIENTE",
+                        LocalDateTime.now()
+                );
+
+        when(necesidadService.listarTodas())
+                .thenReturn(List.of(
+                        responseDTO,
+                        segundaNecesidad
+                ));
+
         mockMvc.perform(get("/api/v1/necesidades"))
                 .andExpect(status().isOk())
-                .andExpect(content().contentType(MediaType.APPLICATION_JSON))
-                .andExpect(jsonPath("$").isArray())
                 .andExpect(jsonPath("$.length()").value(2))
-                .andExpect(jsonPath("$[0].recursoNecesitado").value("Agua"))
-                .andExpect(jsonPath("$[1].recursoNecesitado").value("Ropa"));
+                .andExpect(jsonPath("$[0].recursoNecesitado")
+                        .value("Agua Potable"))
+                .andExpect(jsonPath("$[1].recursoNecesitado")
+                        .value("Alimentos"));
+
+        verify(necesidadService, times(1))
+                .listarTodas();
+    }
+
+    @Test
+    void testAtenderNecesidad_Exito() throws Exception {
+
+        NecesidadResponseDTO necesidadAtendida =
+                new NecesidadResponseDTO(
+                        1L,
+                        "Agua Potable",
+                        100,
+                        "Plaza Central",
+                        "ATENDIDA",
+                        LocalDateTime.now()
+                );
+
+        when(necesidadService.atenderNecesidad(1L))
+                .thenReturn(necesidadAtendida);
+
+        mockMvc.perform(
+                        patch("/api/v1/necesidades/1/atender")
+                )
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(1))
+                .andExpect(jsonPath("$.estado")
+                        .value("ATENDIDA"));
+
+        verify(necesidadService, times(1))
+                .atenderNecesidad(1L);
     }
 }

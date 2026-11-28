@@ -1,10 +1,10 @@
 package com.gestionDonaton.gestion_necesidades_terreno.service;
 
-
-
+import com.gestionDonaton.gestion_necesidades_terreno.dto.NecesidadEvent;
 import com.gestionDonaton.gestion_necesidades_terreno.dto.NecesidadRequestDTO;
 import com.gestionDonaton.gestion_necesidades_terreno.dto.NecesidadResponseDTO;
 import com.gestionDonaton.gestion_necesidades_terreno.entity.Necesidad;
+import com.gestionDonaton.gestion_necesidades_terreno.producer.NecesidadKafkaProducer;
 import com.gestionDonaton.gestion_necesidades_terreno.repository.NecesidadRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -14,8 +14,8 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
-import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -27,6 +27,9 @@ public class NecesidadServiceTest {
     @Mock
     private NecesidadRepository necesidadRepository;
 
+    @Mock
+    private NecesidadKafkaProducer necesidadKafkaProducer;
+
     @InjectMocks
     private NecesidadService necesidadService;
 
@@ -35,54 +38,135 @@ public class NecesidadServiceTest {
 
     @BeforeEach
     void setUp() {
-        // Preparamos datos de prueba antes de cada test
+
         requestDTO = new NecesidadRequestDTO();
         requestDTO.setRecursoNecesitado("Agua Potable");
         requestDTO.setCantidad(100);
-        requestDTO.setUbicacionGeografica("Plaza Central, Comuna X");
+        requestDTO.setUbicacionGeografica(
+                "Plaza Central, Comuna X"
+        );
 
-        necesidadGuardada = Necesidad.builder()
-                .id(1L)
-                .recursoNecesitado("Agua Potable")
-                .cantidad(100)
-                .ubicacionGeografica("Plaza Central, Comuna X")
-                .estado("PENDIENTE")
-                .fechaReporte(LocalDateTime.now())
-                .build();
+        necesidadGuardada = new Necesidad(
+                "Agua Potable",
+                100,
+                "Plaza Central, Comuna X"
+        );
+
+        necesidadGuardada.setId(1L);
+        necesidadGuardada.setEstado("PENDIENTE");
+        necesidadGuardada.setFechaReporte(LocalDateTime.now());
     }
 
     @Test
     void testReportarNecesidad_Exito() {
-        // Arrange (Preparación): Le decimos al mock qué devolver cuando intenten guardar
-        when(necesidadRepository.save(any(Necesidad.class))).thenReturn(necesidadGuardada);
 
-        // Act (Ejecución): Llamamos al método real de nuestro servicio
-        NecesidadResponseDTO response = necesidadService.reportarNecesidad(requestDTO);
+        when(necesidadRepository.save(any(Necesidad.class)))
+                .thenReturn(necesidadGuardada);
 
-        // Assert (Verificación): Comprobamos que el resultado es el esperado
+        NecesidadResponseDTO response =
+                necesidadService.reportarNecesidad(requestDTO);
+
         assertNotNull(response);
         assertEquals(1L, response.getId());
         assertEquals("Agua Potable", response.getRecursoNecesitado());
         assertEquals("PENDIENTE", response.getEstado());
 
-        // Verificamos que el repositorio efectivamente fue llamado una vez
-        verify(necesidadRepository, times(1)).save(any(Necesidad.class));
+        verify(necesidadRepository, times(1))
+                .save(any(Necesidad.class));
+
+        verify(necesidadKafkaProducer, times(1))
+                .publicarEvento(new NecesidadEvent(
+                        1L,
+                        "Agua Potable",
+                        100,
+                        "Plaza Central, Comuna X",
+                        "PENDIENTE"
+                ));
     }
 
     @Test
     void testListarTodas_Exito() {
-        // Arrange
-        List<Necesidad> listaSimulada = Arrays.asList(necesidadGuardada);
-        when(necesidadRepository.findAll()).thenReturn(listaSimulada);
 
-        // Act
-        List<NecesidadResponseDTO> resultado = necesidadService.listarTodas();
+        when(necesidadRepository.findAll())
+                .thenReturn(List.of(necesidadGuardada));
 
-        // Assert
+        List<NecesidadResponseDTO> resultado =
+                necesidadService.listarTodas();
+
         assertFalse(resultado.isEmpty());
         assertEquals(1, resultado.size());
-        assertEquals("Agua Potable", resultado.get(0).getRecursoNecesitado());
+        assertEquals(
+                "Agua Potable",
+                resultado.get(0).getRecursoNecesitado()
+        );
 
         verify(necesidadRepository, times(1)).findAll();
+
+        verifyNoInteractions(necesidadKafkaProducer);
+    }
+
+    @Test
+    void testAtenderNecesidad_Exito() {
+
+        when(necesidadRepository.findById(1L))
+                .thenReturn(Optional.of(necesidadGuardada));
+
+        when(necesidadRepository.save(any(Necesidad.class)))
+                .thenReturn(necesidadGuardada);
+
+        NecesidadResponseDTO response =
+                necesidadService.atenderNecesidad(1L);
+
+        assertNotNull(response);
+        assertEquals("ATENDIDA", response.getEstado());
+
+        verify(necesidadKafkaProducer, times(1))
+                .publicarEvento(new NecesidadEvent(
+                        1L,
+                        "Agua Potable",
+                        100,
+                        "Plaza Central, Comuna X",
+                        "ATENDIDA"
+                ));
+    }
+
+    @Test
+    void testAtenderNecesidad_NoEncontrada() {
+
+        when(necesidadRepository.findById(99L))
+                .thenReturn(Optional.empty());
+
+        assertThrows(
+                RuntimeException.class,
+                () -> necesidadService.atenderNecesidad(99L)
+        );
+
+        verifyNoInteractions(necesidadKafkaProducer);
+
+        verify(necesidadRepository, never())
+                .save(any(Necesidad.class));
+    }
+
+    @Test
+    void testReportarNecesidad_ErrorKafka() {
+
+        when(necesidadRepository.save(any(Necesidad.class)))
+                .thenReturn(necesidadGuardada);
+
+        doThrow(new RuntimeException("Error simulado Kafka"))
+                .when(necesidadKafkaProducer)
+                .publicarEvento(any(NecesidadEvent.class));
+
+        NecesidadResponseDTO response =
+                necesidadService.reportarNecesidad(requestDTO);
+
+        assertNotNull(response);
+        assertEquals(1L, response.getId());
+
+        verify(necesidadRepository, times(1))
+                .save(any(Necesidad.class));
+
+        verify(necesidadKafkaProducer, times(1))
+                .publicarEvento(any(NecesidadEvent.class));
     }
 }

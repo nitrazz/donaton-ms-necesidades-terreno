@@ -1,32 +1,74 @@
+server:
+  port: 8083
+
 spring:
   application:
     name: donaton-ms-necesidades
+
+  # PostgreSQL
   datasource:
-    url: jdbc:postgresql://100.48.180.247:5432/necesidades_db
-    username: postgres
-    password: hola1234
+    url: ${DB_URL:jdbc:postgresql://postgres-donaciones:5432/necesidades_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
+
   jpa:
     database-platform: org.hibernate.dialect.PostgreSQLDialect
     hibernate:
       ddl-auto: update
     show-sql: true
     defer-datasource-initialization: true
+
+  # RabbitMQ
   rabbitmq:
-    host: 100.48.180.247
-    port: 5672
-    username: guest
-    password: guest
+    host: ${RABBITMQ_HOST:rabbit1}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME}
+    password: ${RABBITMQ_PASSWORD}
+    listener:
+      simple:
+        acknowledge-mode: auto
+        default-requeue-rejected: false
 
-server:
-  port: 8083
+  # Kafka
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:kafka1:9092,kafka2:9092,kafka3:9092}
 
-logging:
-  level:
-    org.hibernate.SQL: DEBUG
-    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      acks: all
+      properties:
+        "[enable.idempotence]": true
+        "[spring.json.add.type.headers]": false
 
+    consumer:
+      group-id: donaton-ms-necesidades-terreno
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        "[spring.deserializer.value.delegate.class]": org.springframework.kafka.support.serializer.JacksonJsonDeserializer
+        "[spring.json.trusted.packages]": com.gestionDonaton.gestion_necesidades_terreno.dto
+        "[spring.json.value.default.type]": com.gestionDonaton.gestion_necesidades_terreno.dto.NecesidadEvent
+        "[spring.json.use.type.headers]": false
+
+# Mensajeria
 app:
   rabbitmq:
     queues:
       notificaciones: cola.notificaciones
+
+  kafka:
+    topics:
+      terreno: ${KAFKA_TERRENO_TOPIC:terreno.analitica.stream}
+
+# Logging
+logging:
+  level:
+    org.hibernate.SQL: DEBUG
+    org.hibernate.type.descriptor.sql.BasicBinder: TRACE
+    com.gestionDonaton: DEBUG
+    org.springframework.amqp: DEBUG
+    org.springframework.kafka: INFO
